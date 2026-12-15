@@ -44,6 +44,10 @@ public final class MatrixStack {
         setIdentity(stack[topIndex]);
     }
 
+    public void loadMatrix(float[] columnMajor16) {
+        System.arraycopy(columnMajor16, 0, stack[topIndex], 0, MAT4_SIZE);
+    }
+
     public void push() {
         if (topIndex + 1 >= maxDepth) {
             throw new IllegalStateException("Matrix stack overflow (depth=" + maxDepth + ")");

@@ -14,6 +14,7 @@
       "dev.cornea.glcore.CorneaGlCoreMod"
     ]
   },
+  "accessWidener": "cornea-glcore.accesswidener",
   "mixins": [
     "cornea-glcore.mixins.json"
   ],

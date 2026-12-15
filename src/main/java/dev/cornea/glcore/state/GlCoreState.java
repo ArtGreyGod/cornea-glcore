@@ -18,7 +18,7 @@ import java.util.Deque;
  * Pure Java mirror of OpenGL 2.1 fixed-function state emulated on OpenGL 4.1 Core.
  */
 public final class GlCoreState {
-    public static final int MAX_TEXTURE_UNITS = 8;
+    public static final int MAX_TEXTURE_UNITS = 32;
     public static final int MAX_LIGHTS = 8;
 
     // Matrix constants

@@ -52,6 +52,7 @@ sourceSets {
 }
 
 loom {
+    accessWidenerPath = file("src/main/resources/cornea-glcore.accesswidener")
     createRemapConfigurations(sourceSets.baselineCapture)
 
     runs {

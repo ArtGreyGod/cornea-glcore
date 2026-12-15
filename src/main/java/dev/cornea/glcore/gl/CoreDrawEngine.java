@@ -30,6 +30,8 @@ public final class CoreDrawEngine {
     private static final int GL_QUADS = 7;
     private static final int GL_POLYGON = 9;
     private static final int MAX_ATTRS = 16;
+    /** Shader packs read {@code at_tangent} as a normalized vector; the other generic attributes are raw integers. */
+    private static final int ATTR_AT_TANGENT = 13;
 
     private final GlCoreState state;
     private final QuadIndexBuffer quadIndexBuffer;
@@ -122,6 +124,8 @@ public final class CoreDrawEngine {
         boolean usingExternalProgram = state.externalProgram != 0;
         if (!usingExternalProgram) {
             shaderManager.bindAndUpload(state);
+        } else {
+            GlCoreContext.get().onExternalProgramDraw();
         }
 
         if (mode == GL_QUADS) {
@@ -157,7 +161,7 @@ public final class CoreDrawEngine {
             }
             int glType = element.getType().getGlType();
             int componentCount = element.getByteSize() / element.getType().getSize();
-            boolean normalized = shouldNormalize(element.getUsage(), glType);
+            boolean normalized = shouldNormalize(element, glType);
             long ptr = baseOffset + offsets.getInt(i);
 
             if ((prevMask & (1 << attr)) == 0) {
@@ -221,19 +225,24 @@ public final class CoreDrawEngine {
             case NORMAL:
                 return CoreShaderManager.ATTR_NORMAL;
             case GENERIC:
-                return CoreShaderManager.ATTR_GENERIC_BASE + element.getIndex();
+                // Generic elements name their attribute location directly (vanilla semantics).
+                int location = element.getIndex();
+                return location > CoreShaderManager.ATTR_NORMAL && location < MAX_ATTRS ? location : -1;
             case PADDING:
             default:
                 return -1;
         }
     }
 
-    private static boolean shouldNormalize(VertexFormatElement.Usage usage, int glType) {
+    private static boolean shouldNormalize(VertexFormatElement element, int glType) {
         if (glType == GL11.GL_FLOAT) {
             return false;
         }
         // OpenGL fixed-function glColorPointer / glNormalPointer normalize integer components;
         // glTexCoordPointer (UV1 overlay / UV2 lightmap short/ubyte) passes raw values to texture matrix.
-        return usage == VertexFormatElement.Usage.COLOR || usage == VertexFormatElement.Usage.NORMAL;
+        VertexFormatElement.Usage usage = element.getUsage();
+        return usage == VertexFormatElement.Usage.COLOR
+                || usage == VertexFormatElement.Usage.NORMAL
+                || (usage == VertexFormatElement.Usage.GENERIC && element.getIndex() == ATTR_AT_TANGENT);
     }
 }

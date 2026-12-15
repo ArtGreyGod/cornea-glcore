@@ -18,12 +18,13 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.nio.FloatBuffer;
@@ -32,26 +33,48 @@ import java.nio.IntBuffer;
 /**
  * Replaces fixed-function OpenGL 2.1 calls inside {@link GlStateManager} with software state tracking,
  * Core 4.1 compatible texture/parameter translation, and draw redirection to {@link dev.cornea.glcore.gl.CoreDrawEngine}.
+ *
+ * <p>Uses {@code @Overwrite} at a priority below the default so that injectors from other mods (notably Cornea's
+ * own {@code HEAD}/{@code RETURN}/{@code FIELD} state hooks) apply to these bodies. Overwritten bodies must keep
+ * writing the vanilla mirrors ({@code FOG}, {@code ALPHA_TEST}, {@code TEXTURES}) because those hooks read them.
  */
-@Mixin(GlStateManager.class)
+@Mixin(value = GlStateManager.class, priority = 500)
 public abstract class GlStateManagerMixin {
     @Shadow
     private static int activeTexture;
+
+    @Shadow
+    @Final
+    private static GlStateManager.AlphaState ALPHA_TEST;
+
+    @Shadow
+    @Final
+    private static GlStateManager.FogState FOG;
+
+    @Shadow
+    @Final
+    private static GlStateManager.TextureState[] TEXTURES;
 
     // -------------------------------------------------------------------------
     // Attrib Push / Pop
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_pushLightingAttributes()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_pushLightingAttributes(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _pushLightingAttributes() {
         cornea_pushAttrib(GlCoreState.GL_LIGHTING_BIT | GlCoreState.GL_ENABLE_BIT);
-        ci.cancel();
     }
 
-    @Inject(method = "_pushTextureAttributes()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_pushTextureAttributes(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _pushTextureAttributes() {
         cornea_pushAttrib(GlCoreState.GL_TEXTURE_BIT | GlCoreState.GL_ENABLE_BIT);
-        ci.cancel();
     }
 
     @Unique
@@ -70,8 +93,12 @@ public abstract class GlStateManagerMixin {
         GlCoreContext.get().state().pushAttributes(mask, snap);
     }
 
-    @Inject(method = "_popAttributes()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_popAttributes(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _popAttributes() {
         GlCoreState state = GlCoreContext.get().state();
         GlCoreState.AttribSnapshot snap = state.popAttributes();
         if (snap != null) {
@@ -89,6 +116,7 @@ public abstract class GlStateManagerMixin {
             if ((snap.mask & (GlCoreState.GL_TEXTURE_BIT | GlCoreState.GL_ENABLE_BIT)) != 0) {
                 for (int u = 0; u < GlCoreState.MAX_TEXTURE_UNITS; u++) {
                     int expected = state.boundTextures2D[u];
+                    cornea_mirrorBinding(u, expected);
                     if (expected != state.glCachedBoundTextures2D[u]) {
                         GL13.glActiveTexture(GL13.GL_TEXTURE0 + u);
                         GL11.glBindTexture(GL11.GL_TEXTURE_2D, expected);
@@ -99,7 +127,14 @@ public abstract class GlStateManagerMixin {
                 activeTexture = state.activeTextureUnit;
             }
         }
-        ci.cancel();
+    }
+
+    @Unique
+    private static void cornea_mirrorBinding(int unit, int texture) {
+        // Vanilla only allocates 12 units; Cornea raises that to the hardware limit.
+        if (unit < TEXTURES.length) {
+            TEXTURES[unit].binding = texture;
+        }
     }
 
     @Unique
@@ -115,114 +150,165 @@ public abstract class GlStateManagerMixin {
     // Alpha Test, Lighting & Shading
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_alphaFunc(IF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_alphaFunc(int func, float ref, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _alphaFunc(int func, float ref) {
         GlCoreState state = GlCoreContext.get().state();
         state.alphaTestFunc = func;
         state.alphaTestRef = ref;
-        ci.cancel();
+        ALPHA_TEST.func = func;
+        ALPHA_TEST.reference = ref;
     }
 
-    @Inject(method = "_colorMaterial(II)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_colorMaterial(int face, int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _colorMaterial(int face, int mode) {
         GlCoreState state = GlCoreContext.get().state();
         state.colorMaterialFace = face;
         state.colorMaterialMode = mode;
-        ci.cancel();
     }
 
-    @Inject(method = "_light(IILjava/nio/FloatBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_light(int light, int pname, FloatBuffer params, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _light(int light, int pname, FloatBuffer params) {
         GlCoreContext.get().state().setLight(light, pname, params);
-        ci.cancel();
     }
 
-    @Inject(method = "_lightModel(ILjava/nio/FloatBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_lightModel(int pname, FloatBuffer params, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _lightModel(int pname, FloatBuffer params) {
         GlCoreContext.get().state().setLightModel(pname, params);
-        ci.cancel();
     }
 
-    @Inject(method = "_normal3f(FFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_normal3f(float x, float y, float z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _normal3f(float x, float y, float z) {
         float[] n = GlCoreContext.get().state().currentNormal;
         n[0] = x;
         n[1] = y;
         n[2] = z;
-        ci.cancel();
     }
 
-    @Inject(method = "_shadeModel(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_shadeModel(int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _shadeModel(int mode) {
         GlCoreContext.get().state().shadeModel = mode;
-        ci.cancel();
     }
 
     // -------------------------------------------------------------------------
     // Fog
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_fogMode(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fogMode(int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fogMode(int mode) {
         GlCoreContext.get().state().fogMode = mode;
-        ci.cancel();
+        FOG.mode = mode;
     }
 
-    @Inject(method = "_fogDensity(F)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fogDensity(float density, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fogDensity(float density) {
         GlCoreContext.get().state().fogDensity = density;
-        ci.cancel();
+        FOG.density = density;
     }
 
-    @Inject(method = "_fogStart(F)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fogStart(float start, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fogStart(float start) {
         GlCoreContext.get().state().fogStart = start;
-        ci.cancel();
+        FOG.start = start;
     }
 
-    @Inject(method = "_fogEnd(F)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fogEnd(float end, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fogEnd(float end) {
         GlCoreContext.get().state().fogEnd = end;
-        ci.cancel();
+        FOG.end = end;
     }
 
-    @Inject(method = "_fog(I[F)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fog(int pname, float[] params, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fog(int pname, float[] params) {
         if (pname == GlCoreState.GL_FOG_COLOR) {
             GlCoreContext.get().state().setFogColor(params);
         } else if (params != null && params.length > 0) {
             GlCoreContext.get().state().setFogParam(pname, params[0]);
         }
-        ci.cancel();
     }
 
-    @Inject(method = "_fogi(II)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_fogi(int pname, int param, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _fogi(int pname, int param) {
         GlCoreContext.get().state().setFogInt(pname, param);
-        ci.cancel();
     }
 
     // -------------------------------------------------------------------------
     // TexEnv & TexGen
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_texEnv(III)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texEnv(int target, int pname, int param, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texEnv(int target, int pname, int param) {
         GlCoreContext.get().state().setTexEnv(target, pname, param);
-        ci.cancel();
     }
 
-    @Inject(method = "_texGenMode(Lcom/mojang/blaze3d/platform/GlStateManager$TexGen;I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texGenMode(GlStateManager.TexGen coord, int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texGenMode(GlStateManager.TexGen coord, int mode) {
         GlCoreContext.get().state().texGenMode[cornea_texGenSlot(coord)] = mode;
-        ci.cancel();
     }
 
-    @Inject(method = "_texGenParam(Lcom/mojang/blaze3d/platform/GlStateManager$TexGen;ILjava/nio/FloatBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texGenParam(GlStateManager.TexGen coord, int pname, FloatBuffer params, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texGenParam(GlStateManager.TexGen coord, int pname, FloatBuffer params) {
         int enumCoord = GlCoreState.GL_S + cornea_texGenSlot(coord);
         GlCoreContext.get().state().setTexGenParam(enumCoord, pname, params);
-        ci.cancel();
     }
 
     @Unique
@@ -241,8 +327,12 @@ public abstract class GlStateManagerMixin {
     // Textures & Legacy Texture Format Translation
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_activeTexture(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_activeTexture(int texture, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _activeTexture(int texture) {
         GlCoreState state = GlCoreContext.get().state();
         int unit = texture - GL13.GL_TEXTURE0;
         if (unit >= 0 && unit < GlCoreState.MAX_TEXTURE_UNITS && unit != state.activeTextureUnit) {
@@ -250,11 +340,14 @@ public abstract class GlStateManagerMixin {
             activeTexture = unit;
             GL13.glActiveTexture(texture);
         }
-        ci.cancel();
     }
 
-    @Inject(method = "glActiveTexture(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_glActiveTexture(int texture, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void glActiveTexture(int texture) {
         GlCoreState state = GlCoreContext.get().state();
         int unit = texture - GL13.GL_TEXTURE0;
         if (unit >= 0 && unit < GlCoreState.MAX_TEXTURE_UNITS) {
@@ -262,60 +355,81 @@ public abstract class GlStateManagerMixin {
             activeTexture = unit;
         }
         GL13.glActiveTexture(texture);
-        ci.cancel();
     }
 
-    @Inject(method = "_enableTexture()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_enableTexture(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _enableTexture() {
         GlCoreState state = GlCoreContext.get().state();
         state.textureEnabled[state.activeTextureUnit] = true;
-        ci.cancel();
     }
 
-    @Inject(method = "_disableTexture()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_disableTexture(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _disableTexture() {
         GlCoreState state = GlCoreContext.get().state();
         state.textureEnabled[state.activeTextureUnit] = false;
-        ci.cancel();
     }
 
-    @Inject(method = "_bindTexture(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_bindTexture(int texture, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _bindTexture(int texture) {
         GlCoreState state = GlCoreContext.get().state();
         int unit = state.activeTextureUnit;
         state.boundTextures2D[unit] = texture;
+        cornea_mirrorBinding(unit, texture);
         if (texture != state.glCachedBoundTextures2D[unit]) {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
             state.glCachedBoundTextures2D[unit] = texture;
         }
-        ci.cancel();
     }
 
-    @Inject(method = "_deleteTexture(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_deleteTexture(int texture, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _deleteTexture(int texture) {
         GL11.glDeleteTextures(texture);
         GlCoreState state = GlCoreContext.get().state();
         for (int u = 0; u < GlCoreState.MAX_TEXTURE_UNITS; u++) {
             if (state.boundTextures2D[u] == texture) {
                 state.boundTextures2D[u] = 0;
+                cornea_mirrorBinding(u, 0);
             }
             if (state.glCachedBoundTextures2D[u] == texture) {
                 state.glCachedBoundTextures2D[u] = -1;
             }
         }
-        ci.cancel();
     }
 
-    @Inject(method = "getActiveTextureName()I", at = @At("HEAD"), cancellable = true)
-    private static void cornea_getActiveTextureName(CallbackInfoReturnable<Integer> cir) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static int getActiveTextureName() {
         GlCoreState state = GlCoreContext.get().state();
-        cir.setReturnValue(state.boundTextures2D[state.activeTextureUnit]);
+        return state.boundTextures2D[state.activeTextureUnit];
     }
 
-    @Inject(method = "_texImage2D(IIIIIIIILjava/nio/IntBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texImage2D(
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texImage2D(
             int target, int level, int internalFormat, int width, int height,
-            int border, int format, int type, IntBuffer pixels, CallbackInfo ci) {
+            int border, int format, int type, IntBuffer pixels) {
         TextureFormatRemapper.RemappedImageFormat remapped = TextureFormatRemapper.remapTexImage2D(internalFormat, format);
         GL11.glTexImage2D(target, level, remapped.internalFormat, width, height, border, remapped.format, type, pixels);
         TextureFormatRemapper.applySwizzleIfNeeded(target, remapped.swizzleRgba);
@@ -327,118 +441,165 @@ public abstract class GlStateManagerMixin {
         } else {
             GlCoreContext.get().checkError("_texImage2D");
         }
-        ci.cancel();
     }
 
-    @Inject(method = "_texSubImage2D(IIIIIIIIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texSubImage2D(
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texSubImage2D(
             int target, int level, int xOffset, int yOffset, int width, int height,
-            int format, int type, long pixels, CallbackInfo ci) {
+            int format, int type, long pixels) {
         int coreFormat = TextureFormatRemapper.remapPixelFormat(format);
         GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height, coreFormat, type, pixels);
         GlCoreContext.get().checkError("_texSubImage2D");
-        ci.cancel();
     }
 
-    @Inject(method = "_getTexImage(IIIIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_getTexImage(int target, int level, int format, int type, long pixels, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _getTexImage(int target, int level, int format, int type, long pixels) {
         int coreFormat = TextureFormatRemapper.remapPixelFormat(format);
         GL11.glGetTexImage(target, level, coreFormat, type, pixels);
-        ci.cancel();
     }
 
-    @Inject(method = "_texParameter(III)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texParameterInt(int target, int pname, int param, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texParameter(int target, int pname, int param) {
         if (!TextureFormatRemapper.isUnsupportedCoreTexParam(pname)) {
             int remapped = TextureFormatRemapper.remapTexParamInt(pname, param);
             GL11.glTexParameteri(target, pname, remapped);
         }
-        ci.cancel();
     }
 
-    @Inject(method = "_texParameter(IIF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texParameterFloat(int target, int pname, float param, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texParameter(int target, int pname, float param) {
         if (!TextureFormatRemapper.isUnsupportedCoreTexParam(pname)) {
             float remapped = TextureFormatRemapper.remapTexParamFloat(pname, param);
             GL11.glTexParameterf(target, pname, remapped);
         }
-        ci.cancel();
     }
 
     // -------------------------------------------------------------------------
     // Software Matrix Stack
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_matrixMode(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_matrixMode(int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _matrixMode(int mode) {
         GlCoreContext.get().state().matrixMode = mode;
-        ci.cancel();
     }
 
-    @Inject(method = "_loadIdentity()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_loadIdentity(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _loadIdentity() {
         GlCoreContext.get().state().activeMatrixStack().loadIdentity();
-        ci.cancel();
     }
 
-    @Inject(method = "_pushMatrix()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_pushMatrix(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _pushMatrix() {
         GlCoreContext.get().state().activeMatrixStack().push();
-        ci.cancel();
     }
 
-    @Inject(method = "_popMatrix()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_popMatrix(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _popMatrix() {
         GlCoreContext.get().state().activeMatrixStack().pop();
-        ci.cancel();
     }
 
-    @Inject(method = "_getMatrix(ILjava/nio/FloatBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_getMatrix(int pname, FloatBuffer matrix, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _getMatrix(int pname, FloatBuffer matrix) {
         GlCoreContext.get().state().matrixStackForQuery(pname).store(matrix);
-        ci.cancel();
     }
 
-    @Inject(method = "_ortho(DDDDDD)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_ortho(double left, double right, double bottom, double top, double nearVal, double farVal, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _ortho(double left, double right, double bottom, double top, double nearVal, double farVal) {
         GlCoreContext.get().state().activeMatrixStack().ortho(left, right, bottom, top, nearVal, farVal);
-        ci.cancel();
     }
 
-    @Inject(method = "_rotatef(FFFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_rotatef(float angle, float x, float y, float z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _rotatef(float angle, float x, float y, float z) {
         GlCoreContext.get().state().activeMatrixStack().rotate(angle, x, y, z);
-        ci.cancel();
     }
 
-    @Inject(method = "_scalef(FFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_scalef(float x, float y, float z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _scalef(float x, float y, float z) {
         GlCoreContext.get().state().activeMatrixStack().scale(x, y, z);
-        ci.cancel();
     }
 
-    @Inject(method = "_scaled(DDD)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_scaled(double x, double y, double z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _scaled(double x, double y, double z) {
         GlCoreContext.get().state().activeMatrixStack().scale(x, y, z);
-        ci.cancel();
     }
 
-    @Inject(method = "_translatef(FFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_translatef(float x, float y, float z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _translatef(float x, float y, float z) {
         GlCoreContext.get().state().activeMatrixStack().translate(x, y, z);
-        ci.cancel();
     }
 
-    @Inject(method = "_translated(DDD)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_translated(double x, double y, double z, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _translated(double x, double y, double z) {
         GlCoreContext.get().state().activeMatrixStack().translate(x, y, z);
-        ci.cancel();
     }
 
-    @Inject(method = "_multMatrix(Ljava/nio/FloatBuffer;)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_multMatrixBuffer(FloatBuffer matrix, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _multMatrix(FloatBuffer matrix) {
         GlCoreContext.get().state().activeMatrixStack().multMatrix(matrix);
-        ci.cancel();
     }
 
     // Also override Matrix4f overload directly to avoid temporary static FloatBuffer interactions if needed,
@@ -448,30 +609,43 @@ public abstract class GlStateManagerMixin {
     // Fixed-Function Vertex Attributes, Client State & Draw
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_color4f(FFFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_color4f(float r, float g, float b, float a, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _color4f(float r, float g, float b, float a) {
         float[] color = GlCoreContext.get().state().currentColor;
         color[0] = r;
         color[1] = g;
         color[2] = b;
         color[3] = a;
-        ci.cancel();
     }
 
-    @Inject(method = "_clearCurrentColor()V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_clearCurrentColor(CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _clearCurrentColor() {
         // Only invalidate vanilla's dirty sentinel; preserve GlCoreState.currentColor for subsequent draws.
-        ci.cancel();
     }
 
-    @Inject(method = "_glClientActiveTexture(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_glClientActiveTexture(int texture, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _glClientActiveTexture(int texture) {
         GlCoreContext.get().state().setClientActiveTextureUnit(texture);
-        ci.cancel();
     }
 
-    @Inject(method = "_glMultiTexCoord2f(IFF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_glMultiTexCoord2f(int target, float s, float t, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _glMultiTexCoord2f(int target, float s, float t) {
         int unit = target - GL13.GL_TEXTURE0;
         if (unit >= 0 && unit < GlCoreState.MAX_TEXTURE_UNITS) {
             float[] tc = GlCoreContext.get().state().currentTexCoords[unit];
@@ -480,79 +654,114 @@ public abstract class GlStateManagerMixin {
             tc[2] = 0.0f;
             tc[3] = 1.0f;
         }
-        ci.cancel();
     }
 
-    @Inject(method = "_enableClientState(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_enableClientState(int cap, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _enableClientState(int cap) {
     }
 
-    @Inject(method = "_disableClientState(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_disableClientState(int cap, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _disableClientState(int cap) {
     }
 
-    @Inject(method = "_vertexPointer(IIIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_vertexPointer(int size, int type, int stride, long pointer, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _vertexPointer(int size, int type, int stride, long pointer) {
     }
 
-    @Inject(method = "_colorPointer(IIIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_colorPointer(int size, int type, int stride, long pointer, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _colorPointer(int size, int type, int stride, long pointer) {
     }
 
-    @Inject(method = "_texCoordPointer(IIIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_texCoordPointer(int size, int type, int stride, long pointer, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _texCoordPointer(int size, int type, int stride, long pointer) {
     }
 
-    @Inject(method = "_normalPointer(IIJ)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_normalPointer(int type, int stride, long pointer, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _normalPointer(int type, int stride, long pointer) {
     }
 
-    @Inject(method = "_disableVertexAttribArray(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_disableVertexAttribArray(int index, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _disableVertexAttribArray(int index) {
         // Vanilla 1.16.1 bug: calls glEnableVertexAttribArray instead of glDisableVertexAttribArray.
         GL20.glDisableVertexAttribArray(index);
-        ci.cancel();
     }
 
-    @Inject(method = "_drawArrays(III)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_drawArrays(int mode, int first, int count, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _drawArrays(int mode, int first, int count) {
         GlCoreContext.get().drawEngine().drawBoundArrays(mode, first, count);
-        ci.cancel();
     }
 
     // -------------------------------------------------------------------------
     // Core 4.1 Compliance Guards & Queries
     // -------------------------------------------------------------------------
 
-    @Inject(method = "_glUseProgram(I)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_glUseProgram(int program, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _glUseProgram(int program) {
         GlCoreContext.get().state().externalProgram = program;
         GL20.glUseProgram(program);
-        ci.cancel();
     }
 
-    @Inject(method = "_lineWidth(F)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_lineWidth(float width, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _lineWidth(float width) {
         GL11.glLineWidth(GlCoreContext.get().clampLineWidth(width));
-        ci.cancel();
     }
 
-    @Inject(method = "_pixelTransfer(IF)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_pixelTransfer(int param, float value, CallbackInfo ci) {
-        ci.cancel();
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _pixelTransfer(int param, float value) {
     }
 
-    @Inject(method = "_polygonMode(II)V", at = @At("HEAD"), cancellable = true)
-    private static void cornea_polygonMode(int face, int mode, CallbackInfo ci) {
+    /**
+     * @author Cornea contributors
+     * @reason Not available in an OpenGL 4.1 core context; emulated by cornea-glcore.
+     */
+    @Overwrite
+    public static void _polygonMode(int face, int mode) {
         // Core 4.1 only accepts GL_FRONT_AND_BACK.
         GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, mode);
-        ci.cancel();
     }
 
     @Inject(method = "_getString(I)Ljava/lang/String;", at = @At("HEAD"), cancellable = true)

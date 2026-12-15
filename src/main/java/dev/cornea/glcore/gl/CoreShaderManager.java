@@ -30,7 +30,6 @@ public final class CoreShaderManager {
     public static final int ATTR_UV1 = 3;
     public static final int ATTR_UV2 = 4;
     public static final int ATTR_NORMAL = 5;
-    public static final int ATTR_GENERIC_BASE = 6;
 
     private static final String VERT_SOURCE =
             "#version 410 core\n"

@@ -140,4 +140,24 @@ class MatrixStackTest {
         assertEquals(42, state.boundTextures2D[1]);
         assertTrue(state.textureEnabled[1]);
     }
+
+    @Test
+    void loadMatrixReplacesOnlyTheTopEntryAndCopiesItsInput() {
+        MatrixStack stack = new MatrixStack(4);
+        stack.translate(1.0f, 2.0f, 3.0f);
+        float[] below = stack.copyCurrent();
+        stack.push();
+
+        float[] loaded = new float[16];
+        for (int i = 0; i < 16; i++) {
+            loaded[i] = i;
+        }
+        stack.loadMatrix(loaded);
+        loaded[0] = 99.0f;
+
+        assertEquals(0.0f, stack.copyCurrent()[0]);
+        assertEquals(15.0f, stack.copyCurrent()[15]);
+        stack.pop();
+        assertArrayEquals(below, stack.copyCurrent());
+    }
 }

@@ -31,6 +31,7 @@ public final class GlCoreContext {
     private boolean initialized;
     private int glErrorCount;
     private int attribPopGeneration;
+    private Runnable externalProgramDrawHook;
 
     private GlCoreContext() {
     }
@@ -64,6 +65,20 @@ public final class GlCoreContext {
 
     public int getAttribPopGeneration() {
         return attribPopGeneration;
+    }
+
+    /**
+     * Registers a callback that runs right before every draw made with a non-emulated shader program, so its owner
+     * can upload the fixed-function state (matrices, fog, ...) that Core GL no longer provides to shaders.
+     */
+    public void setExternalProgramDrawHook(Runnable hook) {
+        this.externalProgramDrawHook = hook;
+    }
+
+    public void onExternalProgramDraw() {
+        if (externalProgramDrawHook != null) {
+            externalProgramDrawHook.run();
+        }
     }
 
     public void bumpAttribPopGeneration() {
