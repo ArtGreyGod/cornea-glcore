@@ -1,0 +1,27 @@
+{
+  "minecraftVersion": "1.16.1",
+  "fabricLoaderVersion": "0.16.14",
+  "lwjglVersion": "3.3.1 SNAPSHOT",
+  "javaVersion": "1.8.0_514",
+  "osArch": "aarch64",
+  "glVendor": "Apple",
+  "glRenderer": "Apple M4",
+  "glVersion": "4.1 Metal - 91.7",
+  "worldSeed": 424242,
+  "scenes": [
+    "01_title_screen.png",
+    "03_overworld_day.png",
+    "14_f3_screen.png",
+    "02_inventory_gui.png",
+    "12_item_block_in_hand.png",
+    "04_overworld_night.png",
+    "05_water.png",
+    "06_lava.png",
+    "07_fog.png",
+    "08_rain.png",
+    "11_entities.png",
+    "10_particles.png",
+    "13_text_rendering.png",
+    "09_nether.png"
+  ]
+}

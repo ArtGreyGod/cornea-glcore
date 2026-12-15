@@ -4,7 +4,15 @@
   "package": "dev.cornea.glcore.mixin",
   "compatibilityLevel": "JAVA_8",
   "client": [
-    "MacOsWindowIconMixin"
+    "BooleanStateMixin",
+    "BufferUploaderMixin",
+    "EffectInstanceMixin",
+    "GlStateManagerMixin",
+    "GlxMixin",
+    "MacOsWindowIconMixin",
+    "ProgramMixin",
+    "VertexFormatMixin",
+    "WindowContextMixin"
   ],
   "injectors": {
     "defaultRequire": 1

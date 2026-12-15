@@ -14,7 +14,7 @@ public final class CorneaGlCoreMod implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        LOGGER.info("Cornea GLCore {} initialized (M0 unmodified-GL baseline)", version());
+        LOGGER.info("Cornea GLCore {} initialized (OpenGL 4.1 Core emulation)", version());
     }
 
     /**

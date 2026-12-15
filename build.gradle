@@ -65,6 +65,17 @@ loom {
             programArg("720")
             ideConfigGenerated(false)
         }
+        m1Capture {
+            client()
+            source(sourceSets.baselineCapture)
+            property("cornea.baselineOutputDir", file("docs/evidence/m1").absolutePath)
+            property("cornea.glErrorCheck", "true")
+            programArg("--width")
+            programArg("1280")
+            programArg("--height")
+            programArg("720")
+            ideConfigGenerated(false)
+        }
     }
 }
 
@@ -79,6 +90,8 @@ dependencies {
     modBaselineCaptureImplementation(fabricApi.module("fabric-lifecycle-events-v1", project.fabric_api_version)) {
         exclude group: 'net.fabricmc', module: 'fabric-loader'
     }
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 
     if (isMacArm64) {
         [
@@ -112,7 +125,7 @@ if (isMacArm64) {
 }
 
 tasks.withType(JavaExec).configureEach { task ->
-    if (task.name.startsWith('runClient') || task.name == 'runBaselineCapture') {
+    if (task.name.startsWith('runClient') || task.name == 'runBaselineCapture' || task.name == 'runM1Capture') {
         def overrideJava = providers.gradleProperty('cornea.runJava').orNull
         def zulu8Java = new File(System.getProperty('user.home'), 'Library/Java/JavaVirtualMachines/zulu-8.jdk/Contents/Home/bin/java')
         if (overrideJava) {
@@ -161,6 +174,10 @@ java {
     withSourcesJar()
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }
 
 tasks.named('check') {
