@@ -1,0 +1,187 @@
+plugins {
+    id 'fabric-loom' version '1.10.5'
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def osArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def isMacArm64 = osName.contains('mac') && (osArch == 'aarch64' || osArch == 'arm64')
+
+configurations {
+    lwjglArm64Natives
+    corneaNamedElements {
+        canBeResolved = false
+        canBeConsumed = true
+        attributes {
+            attribute(org.gradle.api.attributes.Category.CATEGORY_ATTRIBUTE, objects.named(org.gradle.api.attributes.Category, org.gradle.api.attributes.Category.LIBRARY))
+            attribute(org.gradle.api.attributes.LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(org.gradle.api.attributes.LibraryElements, org.gradle.api.attributes.LibraryElements.JAR))
+        }
+        outgoing {
+            capability("${project.group}:${project.archives_base_name}-named:${project.version}")
+            artifact(tasks.named('jar'))
+        }
+    }
+}
+
+configurations.configureEach {
+    exclude group: 'net.fabricmc', module: 'fabric-loom-native-support'
+}
+
+if (isMacArm64) {
+    configurations.configureEach {
+        resolutionStrategy.eachDependency { details ->
+            if (details.requested.group == 'org.lwjgl') {
+                details.useVersion('3.3.1')
+            }
+        }
+    }
+}
+
+sourceSets {
+    baselineCapture {
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+}
+
+loom {
+    createRemapConfigurations(sourceSets.baselineCapture)
+
+    runs {
+        baselineCapture {
+            client()
+            source(sourceSets.baselineCapture)
+            property("cornea.baselineOutputDir", file("docs/evidence/baseline").absolutePath)
+            programArg("--width")
+            programArg("1280")
+            programArg("--height")
+            programArg("720")
+            ideConfigGenerated(false)
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+    modBaselineCaptureImplementation(fabricApi.module("fabric-api-base", project.fabric_api_version)) {
+        exclude group: 'net.fabricmc', module: 'fabric-loader'
+    }
+    modBaselineCaptureImplementation(fabricApi.module("fabric-lifecycle-events-v1", project.fabric_api_version)) {
+        exclude group: 'net.fabricmc', module: 'fabric-loader'
+    }
+
+    if (isMacArm64) {
+        [
+            'lwjgl',
+            'lwjgl-glfw',
+            'lwjgl-opengl',
+            'lwjgl-openal',
+            'lwjgl-stb',
+            'lwjgl-jemalloc',
+            'lwjgl-tinyfd'
+        ].each { lib ->
+            lwjglArm64Natives("org.lwjgl:${lib}:3.3.1:natives-macos-arm64") {
+                transitive = false
+            }
+        }
+    }
+}
+
+if (isMacArm64) {
+    tasks.register('extractLwjglArm64Natives', Sync) {
+        from {
+            configurations.lwjglArm64Natives.collect { zipTree(it) }
+        }
+        include '**/*.dylib'
+        eachFile { details ->
+            details.path = details.name
+        }
+        includeEmptyDirs = false
+        into layout.buildDirectory.dir('lwjgl-natives-macos-arm64')
+    }
+}
+
+tasks.withType(JavaExec).configureEach { task ->
+    if (task.name.startsWith('runClient') || task.name == 'runBaselineCapture') {
+        def overrideJava = providers.gradleProperty('cornea.runJava').orNull
+        def zulu8Java = new File(System.getProperty('user.home'), 'Library/Java/JavaVirtualMachines/zulu-8.jdk/Contents/Home/bin/java')
+        if (overrideJava) {
+            task.executable = overrideJava
+        } else if (osName.contains('mac') && zulu8Java.isFile()) {
+            task.executable = zulu8Java.absolutePath
+        } else {
+            task.javaLauncher.set(javaToolchains.launcherFor {
+                languageVersion = JavaLanguageVersion.of(8)
+            })
+        }
+
+        if (isMacArm64) {
+            def nativesDir = layout.buildDirectory.dir('lwjgl-natives-macos-arm64')
+            task.dependsOn(tasks.named('extractLwjglArm64Natives'))
+            task.doFirst {
+                task.jvmArgs("-Dorg.lwjgl.librarypath=${nativesDir.get().asFile.absolutePath}")
+                if (!task.jvmArgs.contains('-XstartOnFirstThread')) {
+                    task.jvmArgs('-XstartOnFirstThread')
+                }
+            }
+        }
+    }
+}
+
+processResources {
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version
+    }
+}
+
+processBaselineCaptureResources {
+    inputs.property "version", project.version
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.encoding = "UTF-8"
+    it.options.release = 8
+}
+
+java {
+    withSourcesJar()
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('baselineCaptureClasses')
+}
+
+jar {
+    def archivesBase = project.archives_base_name
+    inputs.property "archivesName", archivesBase
+    from(["LICENSE", "COPYING", "NOTICE"]) {
+        rename { "${it}_${archivesBase}" }
+    }
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            artifactId = project.archives_base_name
+            from components.java
+        }
+    }
+    repositories {
+    }
+}

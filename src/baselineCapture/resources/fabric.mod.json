@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "cornea-baseline-capture",
+  "version": "${version}",
+  "name": "Cornea Baseline Capture Harness",
+  "description": "Development-only automated screenshot harness for capturing M0/M1 vanilla baseline scenes.",
+  "authors": [
+    "Cornea Contributors"
+  ],
+  "license": "LGPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.cornea.glcore.capture.BaselineCaptureMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.16.1",
+    "java": ">=8",
+    "fabric-lifecycle-events-v1": "*"
+  }
+}

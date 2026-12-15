@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.cornea.glcore.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "MacOsWindowIconMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

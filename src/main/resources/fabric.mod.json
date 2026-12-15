@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "cornea-glcore",
+  "version": "${version}",
+  "name": "Cornea GLCore",
+  "description": "OpenGL 4.1 core context and fixed-function emulation layer for Cornea on Minecraft 1.16.1.",
+  "authors": [
+    "Cornea Contributors"
+  ],
+  "license": "LGPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.cornea.glcore.CorneaGlCoreMod"
+    ]
+  },
+  "mixins": [
+    "cornea-glcore.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.16.1",
+    "java": ">=8"
+  }
+}

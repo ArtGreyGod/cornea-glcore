@@ -1,0 +1,23 @@
+Cornea GLCore
+=============
+
+Copyright (C) 2026 Cornea Contributors
+Licensed under the GNU Lesser General Public License v3.0 only (LGPL-3.0-only).
+See LICENSE and COPYING for full license terms.
+
+This project is part of Cornea, a personal port of the Iris shader mod
+to Minecraft 1.16.1 on Fabric, and is not affiliated with or endorsed by
+IrisShaders or CaffeineMC.
+
+Third-Party Credits & Inspirations
+----------------------------------
+- Iris by IrisShaders (LGPL-3.0)
+  https://github.com/IrisShaders/Iris
+  Cornea is based on Iris by IrisShaders.
+
+- Sodium by CaffeineMC (mc1.16.1-0.1.0 / mc1.16.5-0.2.0, LGPL-3.0-only)
+  https://github.com/CaffeineMC/sodium
+  Pupil (used alongside Cornea GLCore) is a backport of Sodium 0.2.0 by CaffeineMC.
+
+- Actinium (GL core-profile fixed-function emulation precedent)
+  https://github.com/Actinium-Dev/Actinium
