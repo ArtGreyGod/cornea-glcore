@@ -9,6 +9,7 @@
  */
 package dev.cornea.glcore.gl;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
 import dev.cornea.glcore.state.GlCoreState;
@@ -44,6 +45,7 @@ public final class CoreDrawEngine {
     private int vboVao;
     private int vboEnabledMask;
     private boolean vboVaoBound;
+    private boolean streamVaoBound;
 
     public CoreDrawEngine(GlCoreState state, QuadIndexBuffer quadIndexBuffer, CoreShaderManager shaderManager) {
         this.state = state;
@@ -79,8 +81,15 @@ public final class CoreDrawEngine {
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, uploadSlice, GL15.GL_STREAM_DRAW);
 
         streamEnabledMask = configureFormatAttributes(format, offsets, 0L, streamEnabledMask);
-        syncFallbackAttributes(streamEnabledMask);
-        issueDraw(mode, 0, vertexCount);
+
+        // Go through GlStateManager like vanilla does, since other mods hook this call (Cornea selects programs there).
+        // It ends up in drawBoundArrays.
+        streamVaoBound = true;
+        try {
+            GlStateManager._drawArrays(mode, 0, vertexCount);
+        } finally {
+            streamVaoBound = false;
+        }
 
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         GL30.glBindVertexArray(0);
@@ -109,13 +118,13 @@ public final class CoreDrawEngine {
         if (count <= 0) {
             return;
         }
-        if (!vboVaoBound) {
+        boolean anyBound = streamVaoBound || vboVaoBound;
+        if (!anyBound) {
             GL30.glBindVertexArray(vboVao);
         }
-        int activeMask = vboVaoBound ? vboEnabledMask : 0;
-        syncFallbackAttributes(activeMask);
+        syncFallbackAttributes(streamVaoBound ? streamEnabledMask : vboVaoBound ? vboEnabledMask : 0);
         issueDraw(mode, first, count);
-        if (!vboVaoBound) {
+        if (!anyBound) {
             GL30.glBindVertexArray(0);
         }
     }
