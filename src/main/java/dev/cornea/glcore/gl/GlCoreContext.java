@@ -50,6 +50,10 @@ public final class GlCoreContext {
         return drawEngine;
     }
 
+    public QuadIndexBuffer quadIndexBuffer() {
+        return quadIndexBuffer;
+    }
+
     public boolean isInitialized() {
         return initialized;
     }
