@@ -143,12 +143,12 @@ public final class CoreDrawEngine {
             if (quadCount > 0) {
                 quadIndexBuffer.bindAndEnsureQuads(totalQuadsNeeded);
                 long indexByteOffset = (first / 4L) * 6L * Integer.BYTES;
-                GL11.glDrawElements(GL11.GL_TRIANGLES, quadCount * 6, GL11.GL_UNSIGNED_INT, indexByteOffset);
+                GL11.glDrawElements(GlCoreContext.get().trianglesMode(), quadCount * 6, GL11.GL_UNSIGNED_INT, indexByteOffset);
             }
         } else if (mode == GL_POLYGON) {
             GL11.glDrawArrays(GL11.GL_TRIANGLE_FAN, first, count);
         } else {
-            GL11.glDrawArrays(mode, first, count);
+            GL11.glDrawArrays(mode == GL11.GL_TRIANGLES ? GlCoreContext.get().trianglesMode() : mode, first, count);
         }
 
         if (!usingExternalProgram) {

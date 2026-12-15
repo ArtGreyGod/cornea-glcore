@@ -12,8 +12,11 @@ package dev.cornea.glcore.gl;
 import dev.cornea.glcore.state.GlCoreState;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL40;
 
 /**
  * Owns the active OpenGL 4.1 Core emulation state and GPU resources on the render thread.
@@ -32,6 +35,7 @@ public final class GlCoreContext {
     private int glErrorCount;
     private int attribPopGeneration;
     private Runnable externalProgramDrawHook;
+    private final IntSet tessellationPrograms = new IntOpenHashSet();
 
     private GlCoreContext() {
     }
@@ -79,6 +83,26 @@ public final class GlCoreContext {
         if (externalProgramDrawHook != null) {
             externalProgramDrawHook.run();
         }
+    }
+
+    /**
+     * Programs with tessellation stages can only draw patches, so everything that would be triangles is drawn as
+     * patches of three vertices instead.
+     */
+    public void setUsesTessellation(int program, boolean usesTessellation) {
+        if (usesTessellation) {
+            tessellationPrograms.add(program);
+        } else {
+            tessellationPrograms.remove(program);
+        }
+    }
+
+    /**
+     * @return the primitive type to draw triangles with, given the current program
+     */
+    public int trianglesMode() {
+        return !tessellationPrograms.isEmpty() && tessellationPrograms.contains(state.externalProgram)
+                ? GL40.GL_PATCHES : GL11.GL_TRIANGLES;
     }
 
     public void bumpAttribPopGeneration() {
