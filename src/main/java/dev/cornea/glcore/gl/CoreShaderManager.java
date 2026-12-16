@@ -14,11 +14,10 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
+import java.util.Arrays;
 
 /**
  * Compiles and manages OpenGL 4.1 Core fixed-function emulation shaders ({@code GL_SMOOTH} and {@code GL_FLAT}).
@@ -267,6 +266,7 @@ public final class CoreShaderManager {
 
     private final float[] mat4Scratch = new float[16];
     private final float[] mat3Scratch = new float[9];
+    private final float[] lightScratch = new float[GlCoreState.MAX_LIGHTS * 4];
 
     public void init() {
         if (smoothProgram != null) {
@@ -303,58 +303,39 @@ public final class CoreShaderManager {
 
         // Matrices
         state.projection.readCurrent(mat4Scratch);
-        GL20.glUniformMatrix4fv(prog.uProjection, false, mat4Scratch);
+        prog.setMatrix4(prog.uProjection, mat4Scratch);
 
         state.modelView.readCurrent(mat4Scratch);
-        GL20.glUniformMatrix4fv(prog.uModelView, false, mat4Scratch);
+        prog.setMatrix4(prog.uModelView, mat4Scratch);
 
         if (state.lightingEnabled) {
             state.modelView.computeNormalMatrix(mat3Scratch);
-            GL20.glUniformMatrix3fv(prog.uNormalMatrix, false, mat3Scratch);
+            prog.setMatrix3(prog.uNormalMatrix, mat3Scratch);
         }
 
         state.textureMatrices[0].readCurrent(mat4Scratch);
-        GL20.glUniformMatrix4fv(prog.uTexMatrix0, false, mat4Scratch);
+        prog.setMatrix4(prog.uTexMatrix0, mat4Scratch);
         state.textureMatrices[1].readCurrent(mat4Scratch);
-        GL20.glUniformMatrix4fv(prog.uTexMatrix1, false, mat4Scratch);
+        prog.setMatrix4(prog.uTexMatrix1, mat4Scratch);
         state.textureMatrices[2].readCurrent(mat4Scratch);
-        GL20.glUniformMatrix4fv(prog.uTexMatrix2, false, mat4Scratch);
+        prog.setMatrix4(prog.uTexMatrix2, mat4Scratch);
 
         // Lighting
-        GL20.glUniform1i(prog.uLightingEnabled, state.lightingEnabled ? 1 : 0);
+        prog.setInt(prog.uLightingEnabled, state.lightingEnabled ? 1 : 0);
         if (state.lightingEnabled) {
-            GL20.glUniform1i(prog.uColorMaterialEnabled, state.colorMaterialEnabled ? 1 : 0);
-            GL20.glUniform1i(prog.uRescaleNormal, (state.rescaleNormalEnabled || state.normalizeEnabled) ? 1 : 0);
+            prog.setInt(prog.uColorMaterialEnabled, state.colorMaterialEnabled ? 1 : 0);
+            prog.setInt(prog.uRescaleNormal, (state.rescaleNormalEnabled || state.normalizeEnabled) ? 1 : 0);
             int lightMask = 0;
             for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
                 if (state.lightEnabled[i]) {
                     lightMask |= (1 << i);
                 }
             }
-            GL20.glUniform1i(prog.uLightEnabledMask, lightMask);
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                FloatBuffer fb = stack.mallocFloat(GlCoreState.MAX_LIGHTS * 4);
-                for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
-                    fb.put(state.lightPosition[i]);
-                }
-                fb.flip();
-                GL20.glUniform4fv(prog.uLightPos, fb);
-
-                fb.clear();
-                for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
-                    fb.put(state.lightDiffuse[i]);
-                }
-                fb.flip();
-                GL20.glUniform4fv(prog.uLightDiffuse, fb);
-
-                fb.clear();
-                for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
-                    fb.put(state.lightAmbient[i]);
-                }
-                fb.flip();
-                GL20.glUniform4fv(prog.uLightAmbient, fb);
-            }
-            GL20.glUniform4fv(prog.uLightModelAmbient, state.lightModelAmbient);
+            prog.setInt(prog.uLightEnabledMask, lightMask);
+            prog.setVec4(prog.uLightPos, flatten(state.lightPosition));
+            prog.setVec4(prog.uLightDiffuse, flatten(state.lightDiffuse));
+            prog.setVec4(prog.uLightAmbient, flatten(state.lightAmbient));
+            prog.setVec4(prog.uLightModelAmbient, state.lightModelAmbient);
         }
 
         // TexGen
@@ -364,20 +345,20 @@ public final class CoreShaderManager {
                 texGenMask |= (1 << i);
             }
         }
-        GL20.glUniform1i(prog.uTexGenEnabledMask, texGenMask);
+        prog.setInt(prog.uTexGenEnabledMask, texGenMask);
         if (texGenMask != 0) {
             GL20.glUniform4i(prog.uTexGenMode,
                     state.texGenMode[0], state.texGenMode[1], state.texGenMode[2], state.texGenMode[3]);
-            GL20.glUniform4fv(prog.uTexGenPlaneS, selectTexGenPlane(state, 0));
-            GL20.glUniform4fv(prog.uTexGenPlaneT, selectTexGenPlane(state, 1));
-            GL20.glUniform4fv(prog.uTexGenPlaneR, selectTexGenPlane(state, 2));
-            GL20.glUniform4fv(prog.uTexGenPlaneQ, selectTexGenPlane(state, 3));
+            prog.setVec4(prog.uTexGenPlaneS, selectTexGenPlane(state, 0));
+            prog.setVec4(prog.uTexGenPlaneT, selectTexGenPlane(state, 1));
+            prog.setVec4(prog.uTexGenPlaneR, selectTexGenPlane(state, 2));
+            prog.setVec4(prog.uTexGenPlaneQ, selectTexGenPlane(state, 3));
         }
 
         // Textures & TexEnv
-        GL20.glUniform1i(prog.uTexEnabled0, state.textureEnabled[0] ? 1 : 0);
-        GL20.glUniform1i(prog.uTexEnabled1, state.textureEnabled[1] ? 1 : 0);
-        GL20.glUniform1i(prog.uTexEnabled2, state.textureEnabled[2] ? 1 : 0);
+        prog.setInt(prog.uTexEnabled0, state.textureEnabled[0] ? 1 : 0);
+        prog.setInt(prog.uTexEnabled1, state.textureEnabled[1] ? 1 : 0);
+        prog.setInt(prog.uTexEnabled2, state.textureEnabled[2] ? 1 : 0);
 
         int boundMask = 0;
         for (int u = 0; u < 3; u++) {
@@ -385,37 +366,44 @@ public final class CoreShaderManager {
                 boundMask |= (1 << u);
             }
         }
-        GL20.glUniform1i(prog.uTexBoundMask, boundMask);
+        prog.setInt(prog.uTexBoundMask, boundMask);
 
         for (int u = 0; u < 3; u++) {
-            GL20.glUniform1i(prog.uTexEnvMode[u], state.texEnvMode[u]);
+            prog.setInt(prog.uTexEnvMode[u], state.texEnvMode[u]);
             if (state.texEnvMode[u] == GlCoreState.GL_COMBINE) {
-                GL20.glUniform1i(prog.uCombineRgb[u], state.combineRgb[u]);
-                GL20.glUniform1i(prog.uCombineAlpha[u], state.combineAlpha[u]);
-                GL20.glUniform3i(prog.uSrcRgb[u], state.srcRgb[u][0], state.srcRgb[u][1], state.srcRgb[u][2]);
-                GL20.glUniform3i(prog.uOpRgb[u], state.operandRgb[u][0], state.operandRgb[u][1], state.operandRgb[u][2]);
-                GL20.glUniform3i(prog.uSrcAlpha[u], state.srcAlpha[u][0], state.srcAlpha[u][1], state.srcAlpha[u][2]);
-                GL20.glUniform3i(prog.uOpAlpha[u], state.operandAlpha[u][0], state.operandAlpha[u][1], state.operandAlpha[u][2]);
+                prog.setInt(prog.uCombineRgb[u], state.combineRgb[u]);
+                prog.setInt(prog.uCombineAlpha[u], state.combineAlpha[u]);
+                prog.setInt3(prog.uSrcRgb[u], state.srcRgb[u][0], state.srcRgb[u][1], state.srcRgb[u][2]);
+                prog.setInt3(prog.uOpRgb[u], state.operandRgb[u][0], state.operandRgb[u][1], state.operandRgb[u][2]);
+                prog.setInt3(prog.uSrcAlpha[u], state.srcAlpha[u][0], state.srcAlpha[u][1], state.srcAlpha[u][2]);
+                prog.setInt3(prog.uOpAlpha[u], state.operandAlpha[u][0], state.operandAlpha[u][1], state.operandAlpha[u][2]);
             }
         }
 
         // Alpha test
-        GL20.glUniform1i(prog.uAlphaTestEnabled, state.alphaTestEnabled ? 1 : 0);
+        prog.setInt(prog.uAlphaTestEnabled, state.alphaTestEnabled ? 1 : 0);
         if (state.alphaTestEnabled) {
-            GL20.glUniform1i(prog.uAlphaTestFunc, state.alphaTestFunc);
-            GL20.glUniform1f(prog.uAlphaTestRef, state.alphaTestRef);
+            prog.setInt(prog.uAlphaTestFunc, state.alphaTestFunc);
+            prog.setFloat(prog.uAlphaTestRef, state.alphaTestRef);
         }
 
         // Fog
-        GL20.glUniform1i(prog.uFogEnabled, state.fogEnabled ? 1 : 0);
+        prog.setInt(prog.uFogEnabled, state.fogEnabled ? 1 : 0);
         if (state.fogEnabled) {
-            GL20.glUniform1i(prog.uFogMode, state.fogMode);
-            GL20.glUniform1f(prog.uFogDensity, state.fogDensity);
-            GL20.glUniform1f(prog.uFogStart, state.fogStart);
-            GL20.glUniform1f(prog.uFogEnd, state.fogEnd);
-            GL20.glUniform4fv(prog.uFogColor, state.fogColor);
-            GL20.glUniform1i(prog.uFogRadial, state.fogDistanceMode == 0x855B ? 1 : 0);
+            prog.setInt(prog.uFogMode, state.fogMode);
+            prog.setFloat(prog.uFogDensity, state.fogDensity);
+            prog.setFloat(prog.uFogStart, state.fogStart);
+            prog.setFloat(prog.uFogEnd, state.fogEnd);
+            prog.setVec4(prog.uFogColor, state.fogColor);
+            prog.setInt(prog.uFogRadial, state.fogDistanceMode == GlCoreState.GL_EYE_RADIAL_NV ? 1 : 0);
         }
+    }
+
+    private float[] flatten(float[][] lights) {
+        for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
+            System.arraycopy(lights[i], 0, lightScratch, i * 4, 4);
+        }
+        return lightScratch;
     }
 
     private void ensureCompleteSamplerUnits(GlCoreState state) {
@@ -489,7 +477,14 @@ public final class CoreShaderManager {
         return shaderId;
     }
 
+    /**
+     * Only uploads uniforms that changed. Vanilla draws thousands of chunk sections per frame with the same state, and
+     * every call into the driver counts. Nobody else sets uniforms of these programs.
+     */
     private static final class ShaderProgram {
+        private final float[][] floatValues;
+        private final int[][] intValues;
+
         final int programId;
         final int uProjection;
         final int uModelView;
@@ -541,6 +536,10 @@ public final class CoreShaderManager {
 
         ShaderProgram(int programId) {
             this.programId = programId;
+            // Array elements have their own locations after the first one.
+            int locations = 256;
+            this.floatValues = new float[locations][];
+            this.intValues = new int[locations][];
             this.uProjection = GL20.glGetUniformLocation(programId, "uProjection");
             this.uModelView = GL20.glGetUniformLocation(programId, "uModelView");
             this.uNormalMatrix = GL20.glGetUniformLocation(programId, "uNormalMatrix");
@@ -590,6 +589,77 @@ public final class CoreShaderManager {
             this.uFogEnd = GL20.glGetUniformLocation(programId, "uFogEnd");
             this.uFogColor = GL20.glGetUniformLocation(programId, "uFogColor");
             this.uFogRadial = GL20.glGetUniformLocation(programId, "uFogRadial");
+        }
+
+        private boolean changed(int location, float[] value) {
+            if (location < 0) {
+                return false;
+            }
+            float[] last = floatValues[location];
+            if (last == null) {
+                floatValues[location] = value.clone();
+                return true;
+            }
+            if (Arrays.equals(last, value)) {
+                return false;
+            }
+            System.arraycopy(value, 0, last, 0, value.length);
+            return true;
+        }
+
+        private boolean changed(int location, int x, int y, int z, int w) {
+            if (location < 0) {
+                return false;
+            }
+            int[] last = intValues[location];
+            if (last == null) {
+                intValues[location] = new int[] {x, y, z, w};
+                return true;
+            }
+            if (last[0] == x && last[1] == y && last[2] == z && last[3] == w) {
+                return false;
+            }
+            last[0] = x;
+            last[1] = y;
+            last[2] = z;
+            last[3] = w;
+            return true;
+        }
+
+        void setMatrix4(int location, float[] value) {
+            if (changed(location, value)) {
+                GL20.glUniformMatrix4fv(location, false, value);
+            }
+        }
+
+        void setMatrix3(int location, float[] value) {
+            if (changed(location, value)) {
+                GL20.glUniformMatrix3fv(location, false, value);
+            }
+        }
+
+        void setVec4(int location, float[] value) {
+            if (changed(location, value)) {
+                GL20.glUniform4fv(location, value);
+            }
+        }
+
+        void setFloat(int location, float value) {
+            if (changed(location, Float.floatToRawIntBits(value), 0, 0, 0)) {
+                GL20.glUniform1f(location, value);
+            }
+        }
+
+        void setInt(int location, int value) {
+            if (changed(location, value, 0, 0, 0)) {
+                GL20.glUniform1i(location, value);
+            }
+        }
+
+        void setInt3(int location, int x, int y, int z) {
+            if (changed(location, x, y, z, 0)) {
+                GL20.glUniform3i(location, x, y, z);
+            }
         }
     }
 }

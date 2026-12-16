@@ -1,6 +1,6 @@
 name: Build
 
-# Only checks that it compiles and that the tests pass. Built jars are not published on purpose.
+# Only checks that it compiles and that the tests pass. It is released as a part of Cornea.
 on:
   push:
   pull_request:

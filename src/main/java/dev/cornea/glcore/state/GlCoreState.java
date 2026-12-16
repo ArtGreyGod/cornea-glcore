@@ -47,6 +47,7 @@ public final class GlCoreState {
     public static final int GL_FOG_START = 0x0B63;
     public static final int GL_FOG_END = 0x0B64;
     public static final int GL_FOG_COLOR = 0x0B66;
+    public static final int GL_EYE_RADIAL_NV = 0x855B;
     public static final int GL_TEXTURE_GEN_S = 0x0C60;
     public static final int GL_TEXTURE_GEN_T = 0x0C61;
     public static final int GL_TEXTURE_GEN_R = 0x0C62;
@@ -157,7 +158,11 @@ public final class GlCoreState {
     public float fogStart = 0.0f;
     public float fogEnd = 1.0f;
     public final float[] fogColor = {0.0f, 0.0f, 0.0f, 0.0f};
-    public int fogDistanceMode = 0;
+    /**
+     * Vanilla asks for this if the driver has NV_fog_distance, which core contexts don't list. The legacy context on macOS
+     * and NVIDIA drivers do have it. With the plane distance, things at the edges of the screen get too little fog.
+     */
+    public int fogDistanceMode = GL_EYE_RADIAL_NV;
 
     // Lighting
     public boolean lightingEnabled = false;

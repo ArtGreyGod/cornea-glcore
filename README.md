@@ -7,7 +7,7 @@ shaders and vertex buffers.
 That is what makes modern shaders possible on macOS, where only core contexts go beyond OpenGL 2.1. It is part of
 [Cornea](https://github.com/ArtGreyGod/cornea).
 
-> Not affiliated with or endorsed by IrisShaders or CaffeineMC. There are no downloads, only the source code.
+> Not affiliated with or endorsed by IrisShaders or CaffeineMC. It is included in the [downloads of Cornea](https://github.com/ArtGreyGod/cornea/releases).
 
 ## Building
 
