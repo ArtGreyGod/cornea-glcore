@@ -17,10 +17,17 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
- * Compiles and manages OpenGL 4.1 Core fixed-function emulation shaders ({@code GL_SMOOTH} and {@code GL_FLAT}).
+ * Compiles and manages OpenGL 4.1 Core fixed-function emulation shaders.
+ * <p>
+ * One shader that can do everything is slow, because graphics cards run it for every pixel. So there is a program for
+ * each combination of settings that the game uses, about thirty. All integers are constants there, which lets the driver
+ * throw away everything that isn't needed.
  */
 public final class CoreShaderManager {
     public static final int ATTR_POSITION = 0;
@@ -32,7 +39,7 @@ public final class CoreShaderManager {
 
     private static final String VERT_SOURCE =
             "#version 410 core\n"
-            + "#define SHADE_QUALIFIER %s\n"
+            + "%s"
             + "in vec4 inPosition;\n"
             + "in vec4 inColor;\n"
             + "in vec4 inUV0;\n"
@@ -47,17 +54,11 @@ public final class CoreShaderManager {
             + "uniform mat4 uTexMatrix1;\n"
             + "uniform mat4 uTexMatrix2;\n"
             + "\n"
-            + "uniform int uLightingEnabled;\n"
-            + "uniform int uColorMaterialEnabled;\n"
-            + "uniform int uRescaleNormal;\n"
-            + "uniform int uLightEnabledMask;\n"
             + "uniform vec4 uLightPos[8];\n"
             + "uniform vec4 uLightDiffuse[8];\n"
             + "uniform vec4 uLightAmbient[8];\n"
             + "uniform vec4 uLightModelAmbient;\n"
             + "\n"
-            + "uniform int uTexGenEnabledMask;\n"
-            + "uniform ivec4 uTexGenMode;\n"
             + "uniform vec4 uTexGenPlaneS;\n"
             + "uniform vec4 uTexGenPlaneT;\n"
             + "uniform vec4 uTexGenPlaneR;\n"
@@ -119,7 +120,7 @@ public final class CoreShaderManager {
 
     private static final String FRAG_SOURCE =
             "#version 410 core\n"
-            + "#define SHADE_QUALIFIER %s\n"
+            + "%s"
             + "SHADE_QUALIFIER in vec4 vColor;\n"
             + "in vec4 vTex0;\n"
             + "in vec2 vTex1;\n"
@@ -130,30 +131,14 @@ public final class CoreShaderManager {
             + "uniform sampler2D uSampler1;\n"
             + "uniform sampler2D uSampler2;\n"
             + "\n"
-            + "uniform int uTexEnabled0;\n"
-            + "uniform int uTexEnabled1;\n"
-            + "uniform int uTexEnabled2;\n"
-            + "uniform int uTexBoundMask;\n"
             + "\n"
-            + "uniform int uTexEnvMode[3];\n"
-            + "uniform int uCombineRgb[3];\n"
-            + "uniform int uCombineAlpha[3];\n"
-            + "uniform ivec3 uSrcRgb[3];\n"
-            + "uniform ivec3 uOpRgb[3];\n"
-            + "uniform ivec3 uSrcAlpha[3];\n"
-            + "uniform ivec3 uOpAlpha[3];\n"
             + "\n"
-            + "uniform int uAlphaTestEnabled;\n"
-            + "uniform int uAlphaTestFunc;\n"
             + "uniform float uAlphaTestRef;\n"
             + "\n"
-            + "uniform int uFogEnabled;\n"
-            + "uniform int uFogMode;\n"
             + "uniform float uFogDensity;\n"
             + "uniform float uFogStart;\n"
             + "uniform float uFogEnd;\n"
             + "uniform vec4 uFogColor;\n"
-            + "uniform int uFogRadial;\n"
             + "\n"
             + "out vec4 fragColor;\n"
             + "\n"
@@ -227,15 +212,15 @@ public final class CoreShaderManager {
             + "\n"
             + "    if (uTexEnabled0 != 0) {\n"
             + "        vec2 uv0 = (abs(vTex0.w) > 1e-6) ? (vTex0.xy / vTex0.w) : vTex0.xy;\n"
-            + "        vec4 t0 = ((uTexBoundMask & 1) != 0) ? texture(uSampler0, uv0) : vec4(1.0);\n"
+            + "        vec4 t0 = texture(uSampler0, uv0);\n"
             + "        color = applyTexEnv(0, color, t0, primary);\n"
             + "    }\n"
             + "    if (uTexEnabled1 != 0) {\n"
-            + "        vec4 t1 = ((uTexBoundMask & 2) != 0) ? texture(uSampler1, vTex1) : vec4(1.0);\n"
+            + "        vec4 t1 = texture(uSampler1, vTex1);\n"
             + "        color = applyTexEnv(1, color, t1, primary);\n"
             + "    }\n"
             + "    if (uTexEnabled2 != 0) {\n"
-            + "        vec4 t2 = ((uTexBoundMask & 4) != 0) ? texture(uSampler2, vTex2) : vec4(1.0);\n"
+            + "        vec4 t2 = texture(uSampler2, vTex2);\n"
             + "        color = applyTexEnv(2, color, t2, primary);\n"
             + "    }\n"
             + "\n"
@@ -260,8 +245,13 @@ public final class CoreShaderManager {
             + "    fragColor = color;\n"
             + "}\n";
 
-    private ShaderProgram smoothProgram;
-    private ShaderProgram flatProgram;
+    /** How many numbers {@link #collectSettings} writes. */
+    private static final int SETTINGS = 15 + 3 * 16;
+
+    private final Map<IntBuffer, ShaderProgram> programs = new HashMap<>();
+    private final int[] settings = new int[SETTINGS];
+    private final int[] lastSettings = new int[SETTINGS];
+    private ShaderProgram lastProgram;
     private int dummyWhiteTexture;
 
     private final float[] mat4Scratch = new float[16];
@@ -269,12 +259,115 @@ public final class CoreShaderManager {
     private final float[] lightScratch = new float[GlCoreState.MAX_LIGHTS * 4];
 
     public void init() {
-        if (smoothProgram != null) {
+        if (dummyWhiteTexture != 0) {
             return;
         }
-        smoothProgram = compileProgram("");
-        flatProgram = compileProgram("flat");
         dummyWhiteTexture = createDummyWhiteTexture();
+        // Nothing draws with exactly this. It's here to fail early if the driver doesn't like the shaders.
+        selectProgram(new GlCoreState());
+    }
+
+    private ShaderProgram selectProgram(GlCoreState state) {
+        collectSettings(state, settings);
+        if (lastProgram != null && Arrays.equals(settings, lastSettings)) {
+            return lastProgram;
+        }
+        ShaderProgram program = programs.get(IntBuffer.wrap(settings));
+        if (program == null) {
+            int[] key = settings.clone();
+            program = compileProgram(writeConstants(key));
+            programs.put(IntBuffer.wrap(key), program);
+        }
+        System.arraycopy(settings, 0, lastSettings, 0, SETTINGS);
+        lastProgram = program;
+        return program;
+    }
+
+    /** Settings that make no difference at the moment are always 0, so that there are no two programs that do the same. */
+    private static void collectSettings(GlCoreState state, int[] out) {
+        Arrays.fill(out, 0);
+        out[0] = state.shadeModel == GlCoreState.GL_FLAT ? 1 : 0;
+
+        if (state.lightingEnabled) {
+            out[1] = 1;
+            out[2] = state.colorMaterialEnabled ? 1 : 0;
+            out[3] = state.rescaleNormalEnabled || state.normalizeEnabled ? 1 : 0;
+            for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
+                out[4] |= state.lightEnabled[i] ? 1 << i : 0;
+            }
+        }
+
+        for (int i = 0; i < 4; i++) {
+            if (state.texGenEnabled[i]) {
+                out[5] |= 1 << i;
+                out[6 + i] = state.texGenMode[i];
+            }
+        }
+
+        if (state.alphaTestEnabled && state.alphaTestFunc != GlCoreState.GL_ALWAYS) {
+            out[10] = 1;
+            out[11] = state.alphaTestFunc;
+        }
+
+        if (state.fogEnabled) {
+            out[12] = 1;
+            out[13] = state.fogMode;
+            out[14] = state.fogDistanceMode == GlCoreState.GL_EYE_RADIAL_NV ? 1 : 0;
+        }
+
+        for (int unit = 0, i = 15; unit < 3; unit++, i += 16) {
+            if (!state.textureEnabled[unit]) {
+                continue;
+            }
+            out[i] = 1;
+            out[i + 1] = state.texEnvMode[unit];
+            if (state.texEnvMode[unit] == GlCoreState.GL_COMBINE) {
+                out[i + 2] = state.combineRgb[unit];
+                out[i + 3] = state.combineAlpha[unit];
+                System.arraycopy(state.srcRgb[unit], 0, out, i + 4, 3);
+                System.arraycopy(state.operandRgb[unit], 0, out, i + 7, 3);
+                System.arraycopy(state.srcAlpha[unit], 0, out, i + 10, 3);
+                System.arraycopy(state.operandAlpha[unit], 0, out, i + 13, 3);
+            }
+        }
+    }
+
+    private static String writeConstants(int[] settings) {
+        StringBuilder out = new StringBuilder();
+        out.append("#define SHADE_QUALIFIER ").append(settings[0] != 0 ? "flat" : "").append('\n');
+        String[] names = {"uLightingEnabled", "uColorMaterialEnabled", "uRescaleNormal", "uLightEnabledMask", "uTexGenEnabledMask"};
+        for (int i = 0; i < names.length; i++) {
+            writeConstant(out, names[i], settings[1 + i]);
+        }
+        out.append("const ivec4 uTexGenMode = ivec4(").append(settings[6]).append(", ").append(settings[7]).append(", ")
+                .append(settings[8]).append(", ").append(settings[9]).append(");\n");
+        names = new String[] {"uAlphaTestEnabled", "uAlphaTestFunc", "uFogEnabled", "uFogMode", "uFogRadial"};
+        for (int i = 0; i < names.length; i++) {
+            writeConstant(out, names[i], settings[10 + i]);
+        }
+        for (int unit = 0; unit < 3; unit++) {
+            writeConstant(out, "uTexEnabled" + unit, settings[15 + unit * 16]);
+        }
+        names = new String[] {"uTexEnvMode", "uCombineRgb", "uCombineAlpha"};
+        for (int i = 0; i < names.length; i++) {
+            out.append("const int ").append(names[i]).append("[3] = int[3](").append(settings[16 + i]).append(", ")
+                    .append(settings[32 + i]).append(", ").append(settings[48 + i]).append(");\n");
+        }
+        names = new String[] {"uSrcRgb", "uOpRgb", "uSrcAlpha", "uOpAlpha"};
+        for (int i = 0; i < names.length; i++) {
+            out.append("const ivec3 ").append(names[i]).append("[3] = ivec3[3](");
+            for (int unit = 0; unit < 3; unit++) {
+                int at = 19 + unit * 16 + i * 3;
+                out.append(unit == 0 ? "" : ", ").append("ivec3(").append(settings[at]).append(", ").append(settings[at + 1])
+                        .append(", ").append(settings[at + 2]).append(')');
+            }
+            out.append(");\n");
+        }
+        return out.toString();
+    }
+
+    private static void writeConstant(StringBuilder out, String name, int value) {
+        out.append("const int ").append(name).append(" = ").append(value).append(";\n");
     }
 
     private static int createDummyWhiteTexture() {
@@ -298,7 +391,7 @@ public final class CoreShaderManager {
 
     public void bindAndUpload(GlCoreState state) {
         ensureCompleteSamplerUnits(state);
-        ShaderProgram prog = (state.shadeModel == GlCoreState.GL_FLAT) ? flatProgram : smoothProgram;
+        ShaderProgram prog = selectProgram(state);
         GL20.glUseProgram(prog.programId);
 
         // Matrices
@@ -320,82 +413,27 @@ public final class CoreShaderManager {
         state.textureMatrices[2].readCurrent(mat4Scratch);
         prog.setMatrix4(prog.uTexMatrix2, mat4Scratch);
 
-        // Lighting
-        prog.setInt(prog.uLightingEnabled, state.lightingEnabled ? 1 : 0);
         if (state.lightingEnabled) {
-            prog.setInt(prog.uColorMaterialEnabled, state.colorMaterialEnabled ? 1 : 0);
-            prog.setInt(prog.uRescaleNormal, (state.rescaleNormalEnabled || state.normalizeEnabled) ? 1 : 0);
-            int lightMask = 0;
-            for (int i = 0; i < GlCoreState.MAX_LIGHTS; i++) {
-                if (state.lightEnabled[i]) {
-                    lightMask |= (1 << i);
-                }
-            }
-            prog.setInt(prog.uLightEnabledMask, lightMask);
             prog.setVec4(prog.uLightPos, flatten(state.lightPosition));
             prog.setVec4(prog.uLightDiffuse, flatten(state.lightDiffuse));
             prog.setVec4(prog.uLightAmbient, flatten(state.lightAmbient));
             prog.setVec4(prog.uLightModelAmbient, state.lightModelAmbient);
         }
 
-        // TexGen
-        int texGenMask = 0;
-        for (int i = 0; i < 4; i++) {
-            if (state.texGenEnabled[i]) {
-                texGenMask |= (1 << i);
-            }
-        }
-        prog.setInt(prog.uTexGenEnabledMask, texGenMask);
-        if (texGenMask != 0) {
-            GL20.glUniform4i(prog.uTexGenMode,
-                    state.texGenMode[0], state.texGenMode[1], state.texGenMode[2], state.texGenMode[3]);
-            prog.setVec4(prog.uTexGenPlaneS, selectTexGenPlane(state, 0));
-            prog.setVec4(prog.uTexGenPlaneT, selectTexGenPlane(state, 1));
-            prog.setVec4(prog.uTexGenPlaneR, selectTexGenPlane(state, 2));
-            prog.setVec4(prog.uTexGenPlaneQ, selectTexGenPlane(state, 3));
-        }
+        prog.setVec4(prog.uTexGenPlaneS, selectTexGenPlane(state, 0));
+        prog.setVec4(prog.uTexGenPlaneT, selectTexGenPlane(state, 1));
+        prog.setVec4(prog.uTexGenPlaneR, selectTexGenPlane(state, 2));
+        prog.setVec4(prog.uTexGenPlaneQ, selectTexGenPlane(state, 3));
 
-        // Textures & TexEnv
-        prog.setInt(prog.uTexEnabled0, state.textureEnabled[0] ? 1 : 0);
-        prog.setInt(prog.uTexEnabled1, state.textureEnabled[1] ? 1 : 0);
-        prog.setInt(prog.uTexEnabled2, state.textureEnabled[2] ? 1 : 0);
-
-        int boundMask = 0;
-        for (int u = 0; u < 3; u++) {
-            if (state.boundTextures2D[u] != 0) {
-                boundMask |= (1 << u);
-            }
-        }
-        prog.setInt(prog.uTexBoundMask, boundMask);
-
-        for (int u = 0; u < 3; u++) {
-            prog.setInt(prog.uTexEnvMode[u], state.texEnvMode[u]);
-            if (state.texEnvMode[u] == GlCoreState.GL_COMBINE) {
-                prog.setInt(prog.uCombineRgb[u], state.combineRgb[u]);
-                prog.setInt(prog.uCombineAlpha[u], state.combineAlpha[u]);
-                prog.setInt3(prog.uSrcRgb[u], state.srcRgb[u][0], state.srcRgb[u][1], state.srcRgb[u][2]);
-                prog.setInt3(prog.uOpRgb[u], state.operandRgb[u][0], state.operandRgb[u][1], state.operandRgb[u][2]);
-                prog.setInt3(prog.uSrcAlpha[u], state.srcAlpha[u][0], state.srcAlpha[u][1], state.srcAlpha[u][2]);
-                prog.setInt3(prog.uOpAlpha[u], state.operandAlpha[u][0], state.operandAlpha[u][1], state.operandAlpha[u][2]);
-            }
-        }
-
-        // Alpha test
-        prog.setInt(prog.uAlphaTestEnabled, state.alphaTestEnabled ? 1 : 0);
         if (state.alphaTestEnabled) {
-            prog.setInt(prog.uAlphaTestFunc, state.alphaTestFunc);
             prog.setFloat(prog.uAlphaTestRef, state.alphaTestRef);
         }
 
-        // Fog
-        prog.setInt(prog.uFogEnabled, state.fogEnabled ? 1 : 0);
         if (state.fogEnabled) {
-            prog.setInt(prog.uFogMode, state.fogMode);
             prog.setFloat(prog.uFogDensity, state.fogDensity);
             prog.setFloat(prog.uFogStart, state.fogStart);
             prog.setFloat(prog.uFogEnd, state.fogEnd);
             prog.setVec4(prog.uFogColor, state.fogColor);
-            prog.setInt(prog.uFogRadial, state.fogDistanceMode == GlCoreState.GL_EYE_RADIAL_NV ? 1 : 0);
         }
     }
 
@@ -430,9 +468,9 @@ public final class CoreShaderManager {
                 : state.texGenEyePlanes[coord];
     }
 
-    private static ShaderProgram compileProgram(String shadeQualifier) {
-        String vert = String.format(VERT_SOURCE, shadeQualifier);
-        String frag = String.format(FRAG_SOURCE, shadeQualifier);
+    private static ShaderProgram compileProgram(String constants) {
+        String vert = String.format(VERT_SOURCE, constants);
+        String frag = String.format(FRAG_SOURCE, constants);
 
         int vs = compileStage(GL20.GL_VERTEX_SHADER, vert);
         int fs = compileStage(GL20.GL_FRAGMENT_SHADER, frag);
@@ -452,7 +490,7 @@ public final class CoreShaderManager {
         if (GL20.glGetProgrami(programId, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
             String log = GL20.glGetProgramInfoLog(programId);
             throw new IllegalStateException("Failed to link Core 4.1 fixed-function emulation shader ("
-                    + shadeQualifier + "): " + log);
+                    + constants + "): " + log);
         }
         GL20.glDeleteShader(vs);
         GL20.glDeleteShader(fs);
@@ -493,46 +531,22 @@ public final class CoreShaderManager {
         final int uTexMatrix1;
         final int uTexMatrix2;
 
-        final int uLightingEnabled;
-        final int uColorMaterialEnabled;
-        final int uRescaleNormal;
-        final int uLightEnabledMask;
         final int uLightPos;
         final int uLightDiffuse;
         final int uLightAmbient;
         final int uLightModelAmbient;
 
-        final int uTexGenEnabledMask;
-        final int uTexGenMode;
         final int uTexGenPlaneS;
         final int uTexGenPlaneT;
         final int uTexGenPlaneR;
         final int uTexGenPlaneQ;
 
-        final int uTexEnabled0;
-        final int uTexEnabled1;
-        final int uTexEnabled2;
-        final int uTexBoundMask;
-
-        final int[] uTexEnvMode = new int[3];
-        final int[] uCombineRgb = new int[3];
-        final int[] uCombineAlpha = new int[3];
-        final int[] uSrcRgb = new int[3];
-        final int[] uOpRgb = new int[3];
-        final int[] uSrcAlpha = new int[3];
-        final int[] uOpAlpha = new int[3];
-
-        final int uAlphaTestEnabled;
-        final int uAlphaTestFunc;
         final int uAlphaTestRef;
 
-        final int uFogEnabled;
-        final int uFogMode;
         final int uFogDensity;
         final int uFogStart;
         final int uFogEnd;
         final int uFogColor;
-        final int uFogRadial;
 
         ShaderProgram(int programId) {
             this.programId = programId;
@@ -547,48 +561,22 @@ public final class CoreShaderManager {
             this.uTexMatrix1 = GL20.glGetUniformLocation(programId, "uTexMatrix1");
             this.uTexMatrix2 = GL20.glGetUniformLocation(programId, "uTexMatrix2");
 
-            this.uLightingEnabled = GL20.glGetUniformLocation(programId, "uLightingEnabled");
-            this.uColorMaterialEnabled = GL20.glGetUniformLocation(programId, "uColorMaterialEnabled");
-            this.uRescaleNormal = GL20.glGetUniformLocation(programId, "uRescaleNormal");
-            this.uLightEnabledMask = GL20.glGetUniformLocation(programId, "uLightEnabledMask");
             this.uLightPos = GL20.glGetUniformLocation(programId, "uLightPos[0]");
             this.uLightDiffuse = GL20.glGetUniformLocation(programId, "uLightDiffuse[0]");
             this.uLightAmbient = GL20.glGetUniformLocation(programId, "uLightAmbient[0]");
             this.uLightModelAmbient = GL20.glGetUniformLocation(programId, "uLightModelAmbient");
 
-            this.uTexGenEnabledMask = GL20.glGetUniformLocation(programId, "uTexGenEnabledMask");
-            this.uTexGenMode = GL20.glGetUniformLocation(programId, "uTexGenMode");
             this.uTexGenPlaneS = GL20.glGetUniformLocation(programId, "uTexGenPlaneS");
             this.uTexGenPlaneT = GL20.glGetUniformLocation(programId, "uTexGenPlaneT");
             this.uTexGenPlaneR = GL20.glGetUniformLocation(programId, "uTexGenPlaneR");
             this.uTexGenPlaneQ = GL20.glGetUniformLocation(programId, "uTexGenPlaneQ");
 
-            this.uTexEnabled0 = GL20.glGetUniformLocation(programId, "uTexEnabled0");
-            this.uTexEnabled1 = GL20.glGetUniformLocation(programId, "uTexEnabled1");
-            this.uTexEnabled2 = GL20.glGetUniformLocation(programId, "uTexEnabled2");
-            this.uTexBoundMask = GL20.glGetUniformLocation(programId, "uTexBoundMask");
-
-            for (int u = 0; u < 3; u++) {
-                this.uTexEnvMode[u] = GL20.glGetUniformLocation(programId, "uTexEnvMode[" + u + "]");
-                this.uCombineRgb[u] = GL20.glGetUniformLocation(programId, "uCombineRgb[" + u + "]");
-                this.uCombineAlpha[u] = GL20.glGetUniformLocation(programId, "uCombineAlpha[" + u + "]");
-                this.uSrcRgb[u] = GL20.glGetUniformLocation(programId, "uSrcRgb[" + u + "]");
-                this.uOpRgb[u] = GL20.glGetUniformLocation(programId, "uOpRgb[" + u + "]");
-                this.uSrcAlpha[u] = GL20.glGetUniformLocation(programId, "uSrcAlpha[" + u + "]");
-                this.uOpAlpha[u] = GL20.glGetUniformLocation(programId, "uOpAlpha[" + u + "]");
-            }
-
-            this.uAlphaTestEnabled = GL20.glGetUniformLocation(programId, "uAlphaTestEnabled");
-            this.uAlphaTestFunc = GL20.glGetUniformLocation(programId, "uAlphaTestFunc");
             this.uAlphaTestRef = GL20.glGetUniformLocation(programId, "uAlphaTestRef");
 
-            this.uFogEnabled = GL20.glGetUniformLocation(programId, "uFogEnabled");
-            this.uFogMode = GL20.glGetUniformLocation(programId, "uFogMode");
             this.uFogDensity = GL20.glGetUniformLocation(programId, "uFogDensity");
             this.uFogStart = GL20.glGetUniformLocation(programId, "uFogStart");
             this.uFogEnd = GL20.glGetUniformLocation(programId, "uFogEnd");
             this.uFogColor = GL20.glGetUniformLocation(programId, "uFogColor");
-            this.uFogRadial = GL20.glGetUniformLocation(programId, "uFogRadial");
         }
 
         private boolean changed(int location, float[] value) {
@@ -647,18 +635,6 @@ public final class CoreShaderManager {
         void setFloat(int location, float value) {
             if (changed(location, Float.floatToRawIntBits(value), 0, 0, 0)) {
                 GL20.glUniform1f(location, value);
-            }
-        }
-
-        void setInt(int location, int value) {
-            if (changed(location, value, 0, 0, 0)) {
-                GL20.glUniform1i(location, value);
-            }
-        }
-
-        void setInt3(int location, int x, int y, int z) {
-            if (changed(location, x, y, z, 0)) {
-                GL20.glUniform3i(location, x, y, z);
             }
         }
     }
